@@ -72801,7 +72801,7 @@ module.exports = __toCommonJS(main_exports);
 var import_obsidian = require("obsidian");
 var import_libheif_js = __toESM(require_libheif_js());
 var DEFAULT_SETTINGS = {
-  invertColors: false,
+  invertMode: "never",
   backgroundMode: "transparent",
   customBackgroundColor: "#161616"
 };
@@ -72868,6 +72868,7 @@ var HeicViewerPlugin = class extends import_obsidian.Plugin {
     await this.loadSettings();
     this.addSettingTab(new HeicSettingTab(this.app, this));
     this.registerInterval(window.setInterval(() => this.scan(), 300));
+    this.registerEvent(this.app.workspace.on("css-change", () => this.refreshRenderedImages()));
   }
   onunload() {
     this.cache.forEach((url) => URL.revokeObjectURL(url));
@@ -72875,8 +72876,25 @@ var HeicViewerPlugin = class extends import_obsidian.Plugin {
     this.cacheOrder = [];
   }
   async loadSettings() {
-    const data = await this.loadData();
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
+    var _a;
+    const data = (_a = await this.loadData()) != null ? _a : {};
+    const { invertColors, ...rest } = data;
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, rest);
+    if (invertColors !== void 0 && rest.invertMode === void 0) {
+      this.settings.invertMode = invertColors ? "always" : "never";
+    }
+  }
+  // Whether images should be inverted right now, given the current
+  // Obsidian color mode.
+  shouldInvert() {
+    switch (this.settings.invertMode) {
+      case "always":
+        return true;
+      case "dark":
+        return activeDocument.body.hasClass("theme-dark");
+      default:
+        return false;
+    }
   }
   async saveSettings() {
     await this.saveData(this.settings);
@@ -72964,7 +72982,7 @@ var HeicViewerPlugin = class extends import_obsidian.Plugin {
   showImage(embed, url, src) {
     const img = embed.createEl("img", { cls: "heic-own heic-image", attr: { alt: src } });
     img.src = url;
-    setInvert(img, this.settings.invertColors);
+    setInvert(img, this.shouldInvert());
     setBackground(embed, this.settings.backgroundMode, this.settings.customBackgroundColor);
     let downX = 0, downY = 0, downTime = 0;
     img.addEventListener("pointerdown", (event) => {
@@ -72980,7 +72998,7 @@ var HeicViewerPlugin = class extends import_obsidian.Plugin {
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
-      new HeicLightbox(url, this.settings.invertColors).open();
+      new HeicLightbox(url, this.shouldInvert()).open();
     }, { capture: true });
     img.addEventListener("click", (event) => {
       event.preventDefault();
@@ -72999,7 +73017,7 @@ var HeicViewerPlugin = class extends import_obsidian.Plugin {
     activeDocument.querySelectorAll("img.heic-image").forEach((img) => {
       if (!img.instanceOf(HTMLElement))
         return;
-      setInvert(img, this.settings.invertColors);
+      setInvert(img, this.shouldInvert());
       const embed = img.closest(".internal-embed");
       if (embed && embed.instanceOf(HTMLElement)) {
         setBackground(embed, this.settings.backgroundMode, this.settings.customBackgroundColor);
@@ -73015,8 +73033,8 @@ var HeicSettingTab = class extends import_obsidian.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new import_obsidian.Setting(containerEl).setName("Invert image colors").setDesc("Inverts all HEIC images. Useful for reading scanned documents in dark themes.").addToggle((toggle) => toggle.setValue(this.plugin.settings.invertColors).onChange(async (value) => {
-      this.plugin.settings.invertColors = value;
+    new import_obsidian.Setting(containerEl).setName("Invert image colors").setDesc(`Inverts all HEIC images. Useful for reading scanned documents in dark themes. "In dark mode" follows Obsidian's color mode, including automatic system switching.`).addDropdown((dropdown) => dropdown.addOption("never", "Never").addOption("always", "Always").addOption("dark", "In dark mode").setValue(this.plugin.settings.invertMode).onChange(async (value) => {
+      this.plugin.settings.invertMode = value;
       await this.plugin.saveSettings();
     }));
     new import_obsidian.Setting(containerEl).setName("Background behind transparency").setDesc("How to fill transparent regions of HEIC images.").addDropdown((dropdown) => dropdown.addOption("transparent", "Transparent (default)").addOption("black", "Black").addOption("white", "White").addOption("custom", "Custom color").setValue(this.plugin.settings.backgroundMode).onChange(async (value) => {

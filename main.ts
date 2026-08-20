@@ -6,15 +6,16 @@ import { HeifDecoder, HeifImage } from 'libheif-js';
  * ========================================================================== */
 
 type BackgroundMode = 'transparent' | 'black' | 'white' | 'custom';
+type InvertMode = 'never' | 'always' | 'dark';
 
 interface HeicViewerSettings {
-    invertColors: boolean;
+    invertMode: InvertMode;
     backgroundMode: BackgroundMode;
     customBackgroundColor: string;
 }
 
 const DEFAULT_SETTINGS: HeicViewerSettings = {
-    invertColors: false,
+    invertMode: 'never',
     backgroundMode: 'transparent',
     customBackgroundColor: '#161616'
 };
@@ -98,6 +99,10 @@ export default class HeicViewerPlugin extends Plugin {
         await this.loadSettings();
         this.addSettingTab(new HeicSettingTab(this.app, this));
         this.registerInterval(window.setInterval(() => this.scan(), 300));
+
+        // Re-apply filters when the theme or color mode changes, so the
+        // 'dark' invert mode follows manual and system-driven mode switches.
+        this.registerEvent(this.app.workspace.on('css-change', () => this.refreshRenderedImages()));
     }
 
     onunload() {
@@ -107,8 +112,23 @@ export default class HeicViewerPlugin extends Plugin {
     }
 
     async loadSettings() {
-        const data = (await this.loadData()) as Partial<HeicViewerSettings> | null;
-        this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
+        const data = ((await this.loadData()) ?? {}) as Partial<HeicViewerSettings> & { invertColors?: boolean };
+        const { invertColors, ...rest } = data;
+        this.settings = Object.assign({}, DEFAULT_SETTINGS, rest);
+        // Migrate the old boolean setting to the mode dropdown.
+        if (invertColors !== undefined && rest.invertMode === undefined) {
+            this.settings.invertMode = invertColors ? 'always' : 'never';
+        }
+    }
+
+    // Whether images should be inverted right now, given the current
+    // Obsidian color mode.
+    shouldInvert(): boolean {
+        switch (this.settings.invertMode) {
+            case 'always': return true;
+            case 'dark': return activeDocument.body.hasClass('theme-dark');
+            default: return false;
+        }
     }
 
     async saveSettings() {
@@ -204,7 +224,7 @@ export default class HeicViewerPlugin extends Plugin {
     private showImage(embed: HTMLElement, url: string, src: string) {
         const img = embed.createEl('img', { cls: 'heic-own heic-image', attr: { alt: src } });
         img.src = url;
-        setInvert(img, this.settings.invertColors);
+        setInvert(img, this.shouldInvert());
         setBackground(embed, this.settings.backgroundMode, this.settings.customBackgroundColor);
 
         // Open the lightbox on a tap. Detection uses pointer events instead
@@ -224,7 +244,7 @@ export default class HeicViewerPlugin extends Plugin {
             event.preventDefault();
             event.stopPropagation();
             event.stopImmediatePropagation();
-            new HeicLightbox(url, this.settings.invertColors).open();
+            new HeicLightbox(url, this.shouldInvert()).open();
         }, { capture: true });
         img.addEventListener('click', event => {
             event.preventDefault();
@@ -246,7 +266,7 @@ export default class HeicViewerPlugin extends Plugin {
     private refreshRenderedImages() {
         activeDocument.querySelectorAll('img.heic-image').forEach(img => {
             if (!img.instanceOf(HTMLElement)) return;
-            setInvert(img, this.settings.invertColors);
+            setInvert(img, this.shouldInvert());
             const embed = img.closest('.internal-embed');
             if (embed && embed.instanceOf(HTMLElement)) {
                 setBackground(embed, this.settings.backgroundMode, this.settings.customBackgroundColor);
@@ -270,11 +290,14 @@ class HeicSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Invert image colors')
-            .setDesc('Inverts all HEIC images. Useful for reading scanned documents in dark themes.')
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.invertColors)
+            .setDesc('Inverts all HEIC images. Useful for reading scanned documents in dark themes. "In dark mode" follows Obsidian\'s color mode, including automatic system switching.')
+            .addDropdown(dropdown => dropdown
+                .addOption('never', 'Never')
+                .addOption('always', 'Always')
+                .addOption('dark', 'In dark mode')
+                .setValue(this.plugin.settings.invertMode)
                 .onChange(async value => {
-                    this.plugin.settings.invertColors = value;
+                    this.plugin.settings.invertMode = value as InvertMode;
                     await this.plugin.saveSettings();
                 }));
 
